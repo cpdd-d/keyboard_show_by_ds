@@ -1,237 +1,144 @@
-# 🐟 键盘 + 鼠标 输入显示
+# <img src="ips.png" width="40" alt=""> InputShow · 键鼠显示与中英切换
 
-一个轻量级的制作基于“蓝色大肥鱼”的 Windows 桌面小工具，实时在屏幕一角显示你按下的**键盘按键**和**鼠标操作**。平时完全**鼠标穿透**，不挡任何点击；需要调整时右键圆环弹出菜单即可。
+InputShow 是基于“蓝色大肥鱼”的 Windows 桌面工具。录屏讲解时，观众能看到你按下的组合键、鼠标点击和滚轮方向。即使任务栏已隐藏，使用本软件的热键切换中英模式后，屏幕上也会短暂显示「中文」或「英文」。
 
-> 特别适合录屏、教学演示、直播、远程协助等场景，让观众一眼看到你在按什么键。
+[English](#english) · [MIT 开源许可](LICENSE.txt) · [宣传片制作说明](promo/README.md)
 
----
+## 🚀 快速上手
 
-## ✨ 特性
+1. 双击单文件版 `inputshow.exe` 即可运行，无需另装 Python。使用目录版时，先解压整个文件夹，再运行 `inputshow_portable.exe`，保留旁边的 `_internal` 目录。
+2. 打开记事本，按 `Ctrl+A` 或滚动鼠标，观察屏幕上的卡片。右键圆环或托盘图标，在「设置」里分别控制键盘和鼠标显示。
+3. 在右键菜单勾选「拖动模式」，按住圆环拖到合适的位置，松开后关闭拖动模式。位置会自动保存。
+4. 右键托盘图标，选择「显示 / 隐藏」。再次启动程序也能唤起已有窗口。
 
-- 🎯 **实时按键显示**：字母、数字、符号、F1–F24、方向键、修饰键（Ctrl / Shift / Alt / Win，左右键都能识别）、小键盘锁定/滚动锁定/打印屏幕/暂停、音量与媒体控制键
-- 🖱️ **鼠标操作显示**：左键 / 右键 / 中键 / 滚轮上下
-- 🔗 **组合键支持**：`Ctrl+Shift+S` 这类组合会合并为一张卡片，不会拆成三张
-- ⏱️ **长按计时**：按住某个键超过 0.6 秒，松开后显示 `A*2s` 这样的持续时间
-- 🖥️ **鼠标穿透**：闲置时窗口对鼠标完全透明，绝不干扰正常操作
-- ⭕ **圆环抓手**：鼠标移到圆环上时圆环会变亮，右键即可弹出菜单
-- 🎨 **主题色**：内置 5 套主题，或自定义键盘/鼠标卡片的文字与背景色
-- 🔤 **自定义字体**：支持加载 `.ttf` / `.otf` / `.ttc` 字体文件
-- 🎬 **流畅动画**：卡片从屏幕外滑入、并排显示、淡出缩小后向左/上滑出
-- 📌 **强制置顶**：周期检查窗口层级，防止切输入法/切窗口后掉层
-- 📦 **单实例运行**：重复启动只会唤起已有窗口，不会打开多个
-- ⚙️ **设置即时生效**：所有修改保存到 QSettings，下次启动自动恢复
+新版已精简设置菜单。原来的「调整位置」改用「拖动模式」，测试中英切换时直接在输入框按热键即可。
 
----
+> **录屏提醒**　按键卡片可能暴露密码、验证码等敏感输入。输入前请隐藏面板或退出程序。
 
-## 🚀 运行
+## ⌨️ 切换中英输入模式
 
-需要 Python 3.8+（Windows）。
+此功能只切换**同一个中文输入法内的中文和英文模式**。请先选中微软拼音等带有这两种模式的输入法。它不会切换 Windows 键盘布局。纯英文键盘无法切到中文，其他语种尚未测试。只用按键显示功能时，可以跳过以下设置。
 
-```bash
-pip install -r requirements.txt
-python main.py
+1. 在 Windows 设置中打开「时间和语言 → 语言和区域」，进入中文的语言选项，找到「微软拼音 → 键盘选项 → 按键」。在「中/英文模式切换」下，取消已勾选的 `Ctrl + 空格键`、`Shift` 或 `Ctrl`，避免原来的切换键干扰演示。
+2. 右键圆环或托盘图标，打开「设置 → 切换热键」，确认已启用。默认是 `Ctrl+F1`。需要换键时，选择「录制新组合键」，按下修饰键和主键，按 `Esc` 可取消录制。
+3. 关闭设置窗口，点击目标应用的文本框，按热键并试打几个字。切换提示只在使用本软件热键时出现。若提示「请先选择中文输入法」，请检查当前键盘布局。若提示「中英切换失败」，请确认输入框已有焦点，部分窗口可能不支持切换。
+
+### 可选操作 · 用 F1 一键切换
+
+在 InputShow 里录制一个较少使用的组合，例如 `Ctrl+Shift+Alt+F12`。在 [PowerToys Keyboard Manager](https://learn.microsoft.com/zh-cn/windows/powertoys/keyboard-manager) 中添加按键映射，将 `F1` 对应到**同一组合**，保存并让 PowerToys 在后台运行，保持 Keyboard Manager 启用。
+
+映射生效时，按 `F1` 会发送这个组合，替代原有的帮助或打开网页功能。较少使用的组合能降低快捷键冲突的概率。若应用已占用该组合，请同步修改两处设置。要恢复 `F1`，请关闭这条映射。
+
+## ✨ 显示与个性化
+
+- **按键与鼠标**　支持字母、数字、符号、F1–F24、方向键、左右修饰键、媒体键、鼠标左中右键与滚轮。`Ctrl+Shift+S` 会合并成一张卡片。单键按住至少 0.6 秒，松开后可看到 `A*2s` 这样的时长提示。
+- **主题色**　12 套预设包含极光、霓虹、海盐、日落、墨竹、琥珀和高对比。菜单中上方色样代表键盘，下方代表鼠标。「自定义颜色…」可分别预览文字与背景，保存后随时能切回「我的配色」。
+- **字体与尺寸**　默认使用系统的 Microsoft YaHei。通过「设置 → 字体 → 浏览字体文件…」加载 `.ttf`、`.otf` 或 `.ttc`，程序会记住路径。字号、面板大小、卡片尺寸与显示时长均可调整。
+- **按需刷新**　卡片滑入和淡出时按所选刷新率绘制，静止时暂停逐帧刷新。隐藏面板后，动画和置顶检查也会暂停。
+- **单实例与设置**　重复启动唤起原窗口。程序通过 QSettings 保存偏好，可选开机自启动。
+
+![按键与鼠标显示示例](docs/screenshot.jpg)
+
+## 🛠️ 从源码运行与打包
+
+在 Windows 项目目录中运行以下命令。示例使用 Python 3.13。PyQt5 负责绘制、托盘和设置界面，pynput 监听键盘和鼠标。
+
+```powershell
+py -3.13 -m pip install -r requirements.txt
+py -3.13 main.py
 ```
 
-依赖只有两个：
+打包时额外安装 PyInstaller，然后从三种构建命令中选一种。
 
-| 依赖 | 用途 |
-| --- | --- |
-| `PyQt5` | 窗口、绘制、托盘、设置界面 |
-| `pynput` | 全局键盘 / 鼠标监听 |
-
-> 托盘图标与程序图标取自仓库根目录的 `ips.png` / `ips.ico`。
-
-## 📦 打包
-
-安装 PyInstaller 后运行仓库里的 `db.bat`：
-
-```bash
-pip install pyinstaller
-
-db.bat            # 默认：目录版（便携版），输出 dist\inputshow_portable\
-db.bat onefile    # 单文件，输出 dist\inputshow.exe
-db.bat both       # 两种都打
+```powershell
+py -3.13 -m pip install "pyinstaller>=6.0"
+.\db.bat            # 默认目录版
+.\db.bat onefile    # 单文件版
+.\db.bat both       # 同时构建两个版本
 ```
 
-| | onedir / 便携版（默认） | onefile / 单文件 |
+| | 目录版（默认） | 单文件版 |
 | --- | --- | --- |
-| 产物 | `dist\inputshow_portable\`（exe 2.3 MB + `_internal\`，共 44 MB） | `dist\inputshow.exe`（31 MB） |
-| 启动 | 直接从目录运行，**完全不解压** | 每次启动把整包解压到 `%TEMP%` |
-| 启动速度 | 快 | 较慢 |
-| 分发 | 打包整个目录成 zip 发出去 | 只发一个 exe |
-| 风险 | 无 | 解压失败就启动不了，见下 |
+| 输出 | `dist\inputshow_portable\inputshow_portable.exe` | `dist\inputshow.exe` |
+| 启动 | 从目录直接运行，通常较快 | 每次启动先解压至临时目录 |
+| 分发 | 压缩整个目录，包含 `_internal` | 分发一个 exe |
 
-### ⚠️ 关于 "Could not create temporary directory!"
-
-这是 **onefile 版特有的**报错：单文件 exe 本质是自解压包，每次启动都要先把内容解压到临时目录，
-这一步被拦住就会弹这个框，程序根本起不来。常见原因：
-
-- 安全软件拦截解压行为（本机实测 360 会偶发拦截）
-- `%TEMP%` 目录状态异常（残留文件过多、权限被改、被清理工具锁住）
-- 系统盘空间不足
-
-**解决办法：直接用默认的目录版（便携版）。** 它没有任何解压步骤，从根上不存在这个问题：
-
-```
-dist\inputshow_portable\inputshow_portable.exe
-```
-
-把这个目录整个压缩成 zip 发给别人，对方解压后运行里面的 exe 即可
-（`_internal` 文件夹必须和 exe 放在一起，那是程序本体的一部分）。
-
-如果一定要用单文件版，可以先试试：清理 `%TEMP%` 里的 `_MEI*` 残留目录后重新双击；
-把 exe 放到非系统盘再运行；或把安全软件对本程序的拦截加入白名单。
-
-脚本已剔除 QtWebEngine、numpy 等无用模块，自动使用 `ips.ico` 作为程序图标，
-并在 `C:\upx` 存在时启用 UPX 压缩（设 `UPX_NO=1` 可关闭）。
-
-## 🔤 换字体
-
-程序**不内置字体**，默认使用系统自带的 `Microsoft YaHei`。想换字体有两种方式：
-
-1. 右键圆环 → 设置 → 字体 → **浏览字体文件…**，选择 `.ttf` / `.otf` / `.ttc`（路径会记住）；
-2. 把字体文件放进 `assets/fonts/`，启动时会自动扫描并出现在字体菜单里。
-
-详见 [assets/fonts/README.md](assets/fonts/README.md)。
-
-## 🖼️ 截图
-
-![screenshot](docs/screenshot.jpg)
-
----
+脚本使用 `ips.ico` 和 `ips.png` 作为图标，排除 QtWebEngine、numpy 等模块，并通过 `build_trim.py` 裁剪未使用的 OpenGL/ANGLE、QtQuick/Qml、翻译文件和 QtNetwork 等组件。可将 UPX 放在 `C:\upx`，设置环境变量 `UPX_NO=1` 可关闭压缩。
 
 ## ❓ 常见问题
 
-**Q：为什么我按键没反应？**
+**按键卡片没有出现？** 请检查托盘菜单中的「显示 / 隐藏」以及「设置 → 键盘按键显示」。卡片显示物理按键，无法显示输入法候选词。UAC 安全桌面、Ctrl+Alt+Del 界面和部分独占全屏应用可能遮挡面板。
 
-A：请确认：
-
-- 在“设置 → 键盘按键显示”里已经开启；
-- 输入法处于英文状态（中文输入法的按键在程序里无法可靠捕获）。
-
-**Q：窗口跑到屏幕外面找不到了怎么办？**
-
-A：右键托盘图标 → 设置 → 调整位置…，可以精确设定坐标或一键吸附到屏幕角落。
-
-**Q：设置里改颜色时看不到预览？**
-
-A：预览区域在对话框顶部，拖动调色板时会实时刷新。
-
-**Q：能不能显示中文按键？**
-
-A：暂不支持。pynput 在 Windows 上无法获取输入法的候选字符，只能拿到物理按键。
-
-**Q：会不会被某些程序挡住？**
-
-A：程序每 2 秒检查一次窗口层级，正常应用都能盖过去。以下情况无法置顶（Windows 系统限制）：
-
-- UAC 安全桌面
-- Ctrl+Alt+Del 界面
-- 部分全屏独占游戏
+**启动时报 “Could not create temporary directory!”？** 单文件版需要在临时目录解压。请检查 `%TEMP%` 的写入权限、磁盘空间和安全软件拦截记录，也可直接使用目录版。
 
 ---
----
 
-# 🐟 Keyboard + Mouse Input Overlay
+<a id="english"></a>
 
-A lightweight Windows desktop utility based on "Big Blue Fat Fish". It displays your pressed **keyboard keys** and **mouse actions** in real-time at a corner of your screen.
-The window is fully **click-through** when idle and will not block any mouse clicks. Right-click the ring handle to open the menu for configuration.
+# <img src="ips.png" width="40" alt=""> InputShow · Keyboard + Mouse Input Overlay
 
-> Ideal for screen recording, teaching demos, live streaming and remote support. Lets viewers instantly see which keys you are pressing.
-
-## ✨ Features
-
-- 🎯 **Real-time key display**: Letters, numbers, symbols, F1-F24, arrow keys, modifier keys (Ctrl / Shift / Alt / Win, both left and right), Num Lock / Scroll Lock / Print Screen / Pause, and the volume / media keys
-- 🖱️ **Mouse action display**: Left-click, right-click, middle-click, scroll wheel up / down
-- 🔗 **Combination key support**: Combinations such as `Ctrl+Shift+S` are shown as one single card instead of three separate ones
-- ⏱️ **Long-press duration tracking**: When a key is held longer than 0.6 seconds, its hold time like `A*2s` will be shown upon release
-- 🖥️ **Click-through window**: The window becomes completely transparent to mouse input while idle and never interferes with normal operations
-- ⭕ **Ring handle**: The ring brightens when your mouse hovers over it; right-click brings up the menu
-- 🎨 **Color themes**: 5 built-in themes, plus custom text and background colors for keyboard and mouse cards
-- 🔤 **Custom fonts**: Supports `.ttf` / `.otf` / `.ttc` font files
-- 🎬 **Smooth animations**: Cards slide in from off-screen, arrange side-by-side, fade out, shrink and slide away upward or leftward
-- 📌 **Always-on-top enforcement**: Periodically checks window layering to prevent losing top-most status after switching input methods or windows
-- 📦 **Single-instance mode**: Re-launching the program activates the existing window instead of opening duplicate instances
-- ⚙️ **Instant-apply settings**: All preferences are saved to QSettings and automatically restored on next launch
+InputShow is a Windows desktop utility based on “Big Blue Fat Fish”. During a tutorial, viewers can follow keyboard shortcuts, mouse clicks and scrolling. With the taskbar hidden, a brief card still shows the result of a Chinese or English mode switch triggered by InputShow. The project is available under the [MIT license](LICENSE.txt).
 
 ## 🚀 Getting started
 
-Requires Python 3.8+ on Windows.
+1. Run `inputshow.exe` directly. The packaged app includes Python. For the portable build, extract the entire folder and run `inputshow_portable.exe` with `_internal` beside it.
+2. Try a shortcut or the mouse wheel in Notepad. Right-click the ring or tray icon and open **设置** (Settings) to toggle keyboard and mouse cards separately.
+3. Enable **拖动模式** (Drag mode) in the main menu, drag the ring, then disable drag mode. The app saves the new position.
+4. Choose **显示 / 隐藏** (Show / Hide) from the tray menu to hide or restore the overlay. Launching InputShow again brings back the existing window.
 
-```bash
-pip install -r requirements.txt
-python main.py
+The streamlined menu uses drag mode for positioning. Test the input-mode shortcut directly in a text field.
+
+> Hide the overlay or quit before typing passwords, verification codes or other sensitive information. Viewers may see the keystrokes.
+
+## ⌨️ Chinese and English input modes
+
+The hotkey switches modes **within a Chinese input method** such as Microsoft Pinyin. It leaves the Windows keyboard layout unchanged. An English-only layout cannot switch to Chinese. Other languages are untested. Skip these steps if you only need the overlay.
+
+1. Open **Time & language → Language & region** in Windows Settings. Under the Chinese language options, open **Microsoft Pinyin → Keyboard options → Keys**. Clear the existing Chinese/English mode shortcuts such as `Ctrl+Space`, `Shift` or `Ctrl` to prevent accidental switches.
+2. In InputShow, open **设置 → 切换热键** and enable the hotkey. The default is `Ctrl+F1`. Select **录制新组合键** to record a new combination, or press `Esc` to cancel.
+3. Close the dialog, focus a text field and try the shortcut. InputShow briefly shows **中文** (Chinese) or **英文** (English) after its own hotkey runs. If the switch fails, check the active layout and text field. Some windows do not support this operation.
+
+### Optional F1 shortcut
+
+Record an uncommon combination such as `Ctrl+Shift+Alt+F12` in InputShow. In [PowerToys Keyboard Manager](https://learn.microsoft.com/en-us/windows/powertoys/keyboard-manager), map `F1` to **the same combination** and save. Keep PowerToys running with Keyboard Manager enabled.
+
+The mapping replaces the usual F1 help action while active. An uncommon combination reduces the risk of shortcut conflicts. If another app uses it, change the shortcut in both places. Disable the mapping to restore F1.
+
+## ✨ Features
+
+- **Input cards** show keyboard and media keys, the three main mouse buttons and the scroll wheel. Shortcuts like `Ctrl+Shift+S` share a single card. Hold a single key for at least 0.6 seconds to see its duration on release.
+- **Twelve themes** include a high-contrast option. The top swatch shows keyboard colors and the bottom swatch shows mouse colors. Preview custom text and background colors under **主题色 → 自定义颜色…** and recall your saved palette with **我的配色**.
+- **Custom fonts** can replace the default Microsoft YaHei. Choose **字体 → 浏览字体文件…** for `.ttf`, `.otf` or `.ttc` files. Adjust the font, overlay and card sizes independently.
+- **On-demand rendering** animates cards at your selected refresh rate and pauses frame updates when the cards settle. Hiding the overlay also pauses topmost checks. QSettings stores your preferences, including optional startup at sign-in.
+
+## 🛠️ Run from source and build
+
+From the project folder on Windows, install PyQt5 and pynput, then start the app. These examples use Python 3.13.
+
+```powershell
+py -3.13 -m pip install -r requirements.txt
+py -3.13 main.py
 ```
 
-## 📦 Build
+To package the app, install PyInstaller and choose one build command.
 
-`db.bat` supports three packaging modes:
-
-```bash
-pip install pyinstaller
-
-db.bat            # default: onedir (portable) -> dist\inputshow_portable\
-db.bat onefile    # single file               -> dist\inputshow.exe
-db.bat both       # build both
+```powershell
+py -3.13 -m pip install "pyinstaller>=6.0"
+.\db.bat            # Portable folder (default)
+.\db.bat onefile    # Single executable
+.\db.bat both       # Build both
 ```
 
-| | onedir / portable (default) | onefile |
+| | Portable (default) | Single file |
 | --- | --- | --- |
-| Output | `dist\inputshow_portable\` (2.3 MB exe + `_internal\`, 44 MB total) | `dist\inputshow.exe` (31 MB) |
-| Startup | runs in place, **no unpacking at all** | unpacks the archive into `%TEMP%` on every launch |
-| Speed | faster | slower |
-| Sharing | zip the whole folder | send one file |
-| Risk | none | if the unpack step is blocked the app cannot start |
+| Output | `dist\inputshow_portable\inputshow_portable.exe` | `dist\inputshow.exe` |
+| Startup | Runs directly from the folder | Extracts to a temporary folder on each launch |
+| Sharing | Zip the whole folder, including `_internal` | Share one executable |
 
-### ⚠️ "Could not create temporary directory!"
-
-This error is **specific to the onefile build**. A single-file exe is a
-self-extracting archive: it must unpack itself into a temporary folder before
-Python even starts. If that step is blocked, you get this dialog and the
-program never runs. Typical causes:
-
-- security software blocking the unpack (observed with 360 on this machine)
-- a bad `%TEMP%` state (leftover files, changed permissions, locked by a cleaner)
-- not enough free space on the system drive
-
-**Use the default portable (onedir) build instead** — it has no unpack step at
-all, so this failure mode cannot happen:
-
-```
-dist\inputshow_portable\inputshow_portable.exe
-```
-
-Zip that folder and share the zip; the recipient extracts it and runs the exe
-inside (keep `_internal` next to the exe — it is part of the program).
-
-If you must use onefile: clear leftover `_MEI*` folders from `%TEMP%`, move the
-exe off the system drive, or whitelist it in your security software.
+Both builds use `build_trim.py` to remove unused Qt components such as OpenGL/ANGLE, QtQuick/Qml, translations and QtNetwork. Place UPX in `C:\upx` for optional compression. Set `UPX_NO=1` to disable it.
 
 ## ❓ FAQ
 
-**Q: Why are my keystrokes not showing up?**
+**Missing keystrokes?** Check the tray visibility toggle and **设置 → 键盘按键显示**. Cards show physical keys. Input method candidates are unavailable. The overlay may be obscured on the UAC secure desktop, the Ctrl+Alt+Del screen or in exclusive full-screen apps.
 
-A: Please verify:
-
-- The option is enabled under *Settings → Keyboard Key Display*.
-- Your input method is set to English. Keystrokes from Chinese input methods cannot be reliably captured by this program.
-
-**Q: The window moved off-screen and I cannot find it. What can I do?**
-
-A: Right-click the tray icon → Settings → Adjust Position… You can set exact coordinates or snap the window to any screen corner with one click.
-
-**Q: I cannot see previews when changing colors in settings.**
-
-A: The preview area is at the top of the settings dialog. Previews refresh live as you drag the color picker.
-
-**Q: Can it display Chinese characters?**
-
-A: Not currently supported. On Windows, pynput can only read physical hardware keystrokes and cannot obtain candidate characters from input-method software.
-
-**Q: Can some applications cover this overlay?**
-
-A: The program checks window layering every two seconds and stays above most regular applications. Certain scenarios are restricted by Windows system rules and cannot stay on top:
-
-- UAC secure desktop
-- Ctrl+Alt+Del screen
-- Some full-screen exclusive games
+**“Could not create temporary directory!”** The single-file build needs to extract at startup. Check `%TEMP%` permissions, free space and security software alerts, or use the portable build.

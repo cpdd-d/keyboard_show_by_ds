@@ -16,6 +16,9 @@ __pycache__/
 build/
 dist/
 *.spec
+!inputshow.spec
+!inputshow_portable.spec
+/promo/work/
 
 # 自带字体不入库：体积大且多数商用字体不允许再分发。
 # 注意：不能写成 assets/fonts/* 再配 !assets/fonts/README.md —— 一旦父目录被

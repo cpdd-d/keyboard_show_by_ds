@@ -1,29 +1,37 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """键盘 + 鼠标 输入显示"""
+import ctypes
 import math
 import os
 import sys
+import threading
 import time
+from ctypes import wintypes
 
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QMenu, QAction, QActionGroup,
     QSystemTrayIcon, QColorDialog, QDialog, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QFileDialog, QMessageBox,
-    QGridLayout, QSpinBox,
+    QGridLayout, QCheckBox,
 )
 from PyQt5.QtCore import (
     Qt, QTimer, QRectF, QPointF, QPoint, QSettings,
-    QCoreApplication, pyqtSignal,
+    QCoreApplication, QLocale, pyqtSignal,
 )
 from PyQt5.QtGui import (
     QPainter, QColor, QPen, QFont, QFontDatabase, QFontMetrics,
     QIcon, QPixmap, QRegion,
 )
-from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+
+try:
+    import ime_mode
+except Exception:
+    ime_mode = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SERVER_NAME = "BlueFatFishPet_SingleInstance_v1"
+INSTANCE_MUTEX_NAME = "Local\\BlueFatFishPet_SingleInstance_v1"
+INSTANCE_EVENT_NAME = "Local\\BlueFatFishPet_SingleInstance_Show_v1"
 
 # ---------- 逻辑尺寸 ----------
 BASE_W, BASE_H = 380, 110
@@ -47,11 +55,62 @@ FADE_OUT = 0.30
 SLIDE_IN_DIST = 60
 SLIDE_OUT_DIST = 45
 
-MIN_VISIBLE = 40
 LONG_PRESS_THRESHOLD = 0.6
 TOPMOST_INTERVAL = 2000
 KEY_STUCK_TIMEOUT = 5.0
-RENDER_PAUSE_TIMEOUT = 30.0
+
+# ---------- 单实例（Win32 命名互斥体 + 窗口消息，不依赖 QtNetwork） ----------
+_ERROR_ALREADY_EXISTS = 183
+
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+_k32.CreateMutexW.restype = wintypes.HANDLE
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
+_k32.CloseHandle.restype = wintypes.BOOL
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+_user32.RegisterWindowMessageW.restype = wintypes.UINT
+_user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+_user32.FindWindowW.restype = wintypes.HWND
+_user32.PostMessageW.argtypes = [
+    wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_user32.PostMessageW.restype = wintypes.BOOL
+
+WINDOW_TITLE = "BlueFatFishPet"
+SHOW_MESSAGE = _user32.RegisterWindowMessageW(
+    "BlueFatFishPet_SingleInstance_Show_v1")
+
+_instance_mutex = None
+
+
+def _notify_existing_instance(window_title=WINDOW_TITLE):
+    """找到已有实例的主窗口并投递“显示”消息。
+
+    返回 False 表示没找到窗口。刚启动时窗口可能还没建好，短暂重试。
+    """
+    for _ in range(30):
+        hwnd = _user32.FindWindowW(None, window_title)
+        if hwnd:
+            _user32.PostMessageW(hwnd, SHOW_MESSAGE, 0, 0)
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _acquire_instance(mutex_name=INSTANCE_MUTEX_NAME):
+    """尝试成为唯一实例。成功返回 True。"""
+    global _instance_mutex
+    mutex = _k32.CreateMutexW(None, False, mutex_name)
+    if not mutex:
+        return True
+    if ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
+        _k32.CloseHandle(mutex)
+        _notify_existing_instance()
+        return False
+    _instance_mutex = mutex
+    return True
+
 
 # ---------- 颜色 ----------
 C_RING = QColor(0x3A, 0x5A, 0xB0)
@@ -86,6 +145,61 @@ THEMES = {
         "ms_text": "#222222", "ms_bg": "#E8E8E8",
     },
 }
+_CLASSIC_THEMES = frozenset(THEMES)
+THEMES.update({
+    "极光": {
+        "kb_text": "#72F4CE", "kb_bg": "#092F36",
+        "ms_text": "#B6CDFF", "ms_bg": "#162A51",
+    },
+    "霓虹": {
+        "kb_text": "#73E8FF", "kb_bg": "#201144",
+        "ms_text": "#FF9BD9", "ms_bg": "#410D3B",
+    },
+    "海盐": {
+        "kb_text": "#0B3E82", "kb_bg": "#D6ECFF",
+        "ms_text": "#00515D", "ms_bg": "#AFF5EF",
+    },
+    "日落": {
+        "kb_text": "#541127", "kb_bg": "#FF9E8D",
+        "ms_text": "#592B0D", "ms_bg": "#FFD274",
+    },
+    "墨竹": {
+        "kb_text": "#E4F8B6", "kb_bg": "#173B32",
+        "ms_text": "#19342E", "ms_bg": "#B7DE9C",
+    },
+    "琥珀": {
+        "kb_text": "#FFCC65", "kb_bg": "#39230E",
+        "ms_text": "#FFE9D4", "ms_bg": "#752E16",
+    },
+    "高对比": {
+        "kb_text": "#FFFFFF", "kb_bg": "#000000",
+        "ms_text": "#000000", "ms_bg": "#FFEE00",
+    },
+})
+
+
+def _card_edge(text_color, is_keyboard, theme_name):
+    """保留原有五套主题的蓝橙描边，其余主题的描边随文字变色。"""
+    if theme_name in _CLASSIC_THEMES:
+        return C_KB_EDGE if is_keyboard else C_MS_EDGE
+    return text_color
+
+
+def _theme_icon(theme):
+    """菜单色样。上方为键盘，下方为鼠标，中间短线表示文字颜色。"""
+    pm = QPixmap(32, 32)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.Antialiasing)
+    for kind, y in (("kb", 1), ("ms", 9)):
+        ink = QColor(theme[kind + "_text"])
+        painter.setPen(QPen(ink, 1))
+        painter.setBrush(QColor(theme[kind + "_bg"]))
+        painter.drawRoundedRect(QRectF(0.5, y, 15, 6), 2, 2)
+        painter.drawLine(5, y + 3, 11, y + 3)
+    painter.end()
+    return QIcon(pm)
 
 DUR_OPTIONS = [("1 秒", 1.0), ("1.5 秒", 1.5),
                ("2 秒", 2.0), ("3 秒", 3.0)]
@@ -98,105 +212,109 @@ FSIZE_OPTIONS = [("小 8", 8), ("中 10", 10),
 
 
 # ==========================================================
-#  位置对话框
+#  中/英切换热键设置
 # ==========================================================
-class PositionDialog(QDialog):
+class HotkeyDialog(QDialog):
+    """独立的热键设置窗口：录制 2~4 个键的组合，并即时显示当前组合。"""
+
     def __init__(self, pet):
         super().__init__(pet)
         self.pet = pet
-        self.setWindowTitle("调整位置")
+        self.setWindowTitle("中/英切换热键")
         self.setModal(False)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
-        self.setMinimumWidth(300)
+        self.setMinimumWidth(520)
 
-        self.x_spin = QSpinBox()
-        self.x_spin.setRange(-20000, 20000)
-        self.x_spin.setValue(pet.x())
-        self.x_spin.setFixedWidth(90)
-        self.x_spin.valueChanged.connect(self._on_spin_changed)
+        title = QLabel("当前的切换组合")
+        title.setStyleSheet("color: #555;")
 
-        self.y_spin = QSpinBox()
-        self.y_spin.setRange(-20000, 20000)
-        self.y_spin.setValue(pet.y())
-        self.y_spin.setFixedWidth(90)
-        self.y_spin.valueChanged.connect(self._on_spin_changed)
+        tip = QLabel("录制一个不常用的组合键，例如 Ctrl+Shift+Alt+F12。按 Esc 取消。\n"
+                     "使用微软拼音时，先在「按键」中取消默认的中/英文模式切换键。\n"
+                     "关闭此窗口，在输入框里按热键。纯英文键盘无法切换中文。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #666;")
 
-        row_xy = QHBoxLayout()
-        row_xy.addWidget(QLabel("X:"))
-        row_xy.addWidget(self.x_spin)
-        row_xy.addSpacing(10)
-        row_xy.addWidget(QLabel("Y:"))
-        row_xy.addWidget(self.y_spin)
-        row_xy.addStretch(1)
+        self.combo_label = QLabel()
+        self.combo_label.setAlignment(Qt.AlignCenter)
+        self.combo_label.setMinimumHeight(52)
+        self.combo_label.setStyleSheet(
+            "font-size: 20px; font-weight: bold; padding: 8px;"
+            "background: #EEF2F8; border: 1px solid #C9D6E8;"
+            "border-radius: 6px;")
 
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        presets = [
-            ("↖ 左上", "tl", 0, 0),
-            ("↑ 顶部", "tc", 0, 1),
-            ("↗ 右上", "tr", 0, 2),
-            ("↙ 左下", "bl", 1, 0),
-            ("↓ 底部", "bc", 1, 1),
-            ("↘ 右下", "br", 1, 2),
-        ]
-        for label, key, r, c in presets:
-            btn = QPushButton(label)
-            btn.setFixedHeight(28)
-            btn.clicked.connect(lambda _=False, k=key: self._preset(k))
-            grid.addWidget(btn, r, c)
+        self.enable_box = QCheckBox("启用中/英切换热键")
+        self.enable_box.toggled.connect(self._on_enable)
 
+        self.status_label = QLabel("")
+        self.status_label.setMinimumHeight(20)
+        self.status_label.setStyleSheet("color: #777;")
+
+        btn_record = QPushButton("录制新组合键")
+        btn_default = QPushButton("恢复默认")
         btn_close = QPushButton("关闭")
+        for b in (btn_record, btn_default, btn_close):
+            b.setMinimumHeight(30)
+        btn_record.clicked.connect(self._start_capture)
+        btn_default.clicked.connect(self._reset_default)
         btn_close.clicked.connect(self.close)
+
+        row_top = QHBoxLayout()
+        row_top.addWidget(btn_record)
+        row_top.addWidget(btn_default)
+        row_top.addStretch(1)
+
         row_bottom = QHBoxLayout()
         row_bottom.addStretch(1)
         row_bottom.addWidget(btn_close)
 
         vbox = QVBoxLayout(self)
-        vbox.addLayout(row_xy)
-        vbox.addWidget(QLabel("快速吸附到屏幕："))
-        vbox.addLayout(grid)
+        vbox.setSpacing(8)
+        vbox.addWidget(title)
+        vbox.addWidget(self.combo_label)
+        vbox.addWidget(tip)
+        vbox.addWidget(self.enable_box)
+        vbox.addLayout(row_top)
         vbox.addLayout(row_bottom)
+        vbox.addWidget(self.status_label)
+
+        self.pet.ime_capture_state.connect(self._on_capture_state)
+        self.sync_from_pet()
+        self.resize(520, self.sizeHint().height())
 
     def sync_from_pet(self):
-        self.x_spin.blockSignals(True)
-        self.y_spin.blockSignals(True)
-        self.x_spin.setValue(self.pet.x())
-        self.y_spin.setValue(self.pet.y())
-        self.x_spin.blockSignals(False)
-        self.y_spin.blockSignals(False)
+        self.combo_label.setText(self.pet._ime_hotkey_text())
+        self.enable_box.blockSignals(True)
+        self.enable_box.setChecked(self.pet.ime_hotkey_enabled)
+        self.enable_box.blockSignals(False)
+        if not self.pet._ime_capture:
+            self.status_label.setText("")
 
-    def _on_spin_changed(self, _):
-        self.pet.move(self.x_spin.value(), self.y_spin.value())
-        self.pet._save_position()
-        self.pet._update_ring_cache()
+    def _on_enable(self, on):
+        self.pet._on_toggle_ime_hotkey(on)
 
-    def _preset(self, key):
-        screen = QApplication.screenAt(self.pet.frameGeometry().center())
-        if screen is None:
-            screen = QApplication.primaryScreen()
-        avail = screen.availableGeometry()
-        w, h = self.pet.width(), self.pet.height()
-        L, T = avail.left(), avail.top()
-        R, B = avail.right(), avail.bottom()
+    def _start_capture(self):
+        self.pet._ime_start_capture()
+        self.status_label.setText("请按下新的组合键…（Esc 取消）")
 
-        if key == "tl":
-            x, y = L, T
-        elif key == "tc":
-            x, y = L + (avail.width() - w) // 2, T
-        elif key == "tr":
-            x, y = R - w + 1, T
-        elif key == "bl":
-            x, y = L, B - h + 1
-        elif key == "bc":
-            x, y = L + (avail.width() - w) // 2, B - h + 1
-        elif key == "br":
-            x, y = R - w + 1, B - h + 1
-        else:
-            return
-        self.pet.move(x, y)
-        self.pet._save_position()
-        self.pet._update_ring_cache()
-        self.sync_from_pet()
+    def _reset_default(self):
+        self.pet.set_ime_hotkey(0x70, "ctrl", show_card=True)
+        self.combo_label.setText(self.pet._ime_hotkey_text())
+        self.status_label.setText("已恢复默认")
+
+    def _on_capture_state(self, state):
+        if state == "started":
+            self.status_label.setText("请按下新的组合键…（Esc 取消）")
+        elif state == "ok":
+            self.combo_label.setText(self.pet._ime_hotkey_text())
+            self.status_label.setText("已保存")
+        elif state == "cancelled":
+            self.status_label.setText("已取消")
+        elif state == "timeout":
+            self.status_label.setText("未捕获到组合键，请重试")
+
+    def done(self, result):
+        self.pet.cancel_ime_capture()
+        super().done(result)
 
 
 # ==========================================================
@@ -228,6 +346,9 @@ class ColorPreviewDialog(QDialog):
         self.cd.setWindowFlags(Qt.Widget)
         self.cd.setOption(QColorDialog.DontUseNativeDialog, True)
         self.cd.setOption(QColorDialog.NoButtons, True)
+        # 部分中文区域设置会把 RGB 数值显示成「〈〉」等标点。
+        self.cd.setLocale(QLocale.c())
+        self.cd.setFont(QFont("Microsoft YaHei", 9))
         self.cd.currentColorChanged.connect(self._on_color_changed)
 
         btn_ok = QPushButton("确定")
@@ -244,7 +365,6 @@ class ColorPreviewDialog(QDialog):
         hbox.addWidget(btn_cancel)
         vbox.addLayout(hbox)
 
-        self.resize(420, 520)
         self._refresh_preview()
 
     def _on_color_changed(self, c):
@@ -296,7 +416,7 @@ class ThemeDialog(QDialog):
         grid.addWidget(btn_ms_text, 5, 0)
         grid.addWidget(btn_ms_bg, 5, 1)
 
-        btn_ok = QPushButton("确定")
+        btn_ok = QPushButton("保存为我的配色")
         btn_cancel = QPushButton("取消")
         btn_ok.clicked.connect(self.accept)
         btn_cancel.clicked.connect(self.reject)
@@ -311,30 +431,22 @@ class ThemeDialog(QDialog):
         self._refresh()
 
     def _pick(self, key):
-        cur = getattr(self, key)
-        c = QColorDialog.getColor(cur, self, "选择颜色")
-        if not c.isValid():
-            return
-        setattr(self, key, c)
-        self._refresh()
+        dlg = ColorPreviewDialog(
+            self, getattr(self, key), key, self.font_family,
+            self.font_size, self.card_size, **self.result_theme())
+        if dlg.exec_() == QDialog.Accepted:
+            setattr(self, key, dlg.color)
+            self._refresh()
+        dlg.deleteLater()
 
     def _refresh(self):
-        theme = {
-            "kb_text": self.kb_text.name(),
-            "ms_text": self.ms_text.name(),
-            "kb_bg": self.kb_bg.name(),
-            "ms_bg": self.ms_bg.name(),
-        }
+        theme = self.result_theme()
         self.kb_preview.setPixmap(_paint_card_preview(
             self.kb_preview.size(), "kb_text", self.kb_text,
-            self.font_family, self.font_size, self.card_size,
-            theme["kb_text"], theme["ms_text"],
-            theme["kb_bg"], theme["ms_bg"]))
+            self.font_family, self.font_size, self.card_size, **theme))
         self.ms_preview.setPixmap(_paint_card_preview(
             self.ms_preview.size(), "ms_text", self.ms_text,
-            self.font_family, self.font_size, self.card_size,
-            theme["kb_text"], theme["ms_text"],
-            theme["kb_bg"], theme["ms_bg"]))
+            self.font_family, self.font_size, self.card_size, **theme))
 
     def result_theme(self):
         return {
@@ -365,24 +477,19 @@ def _paint_card_preview(size, preview_type, focus_color,
 
     is_kb = preview_type.startswith("kb")
     if is_kb:
-        edge = C_KB_EDGE
         fill = QColor(kb_bg)
         tcol = QColor(kb_text)
-        text = "AB C"
+        text = "Ctrl + S"
     else:
-        edge = C_MS_EDGE
         fill = QColor(ms_bg)
         tcol = QColor(ms_text)
         text = "左键"
 
-    if preview_type == "kb_text":
+    if preview_type.endswith("_text"):
         tcol = focus_color
-    elif preview_type == "kb_bg":
+    else:
         fill = focus_color
-    elif preview_type == "ms_text":
-        tcol = focus_color
-    elif preview_type == "ms_bg":
-        fill = focus_color
+    edge = _card_edge(tcol, is_kb, "自定义")
 
     w = fm.horizontalAdvance(text) + card_pad
     x = (pm.width() - w) / 2
@@ -406,11 +513,14 @@ class InputPet(QWidget):
     card_signal = pyqtSignal(str, str)
     hover_signal = pyqtSignal(bool)
     show_menu_signal = pyqtSignal(int, int)
+    ime_captured_signal = pyqtSignal(int, str)
+    ime_capture_state = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
         QCoreApplication.setOrganizationName("BlueFatFish")
         QCoreApplication.setApplicationName("BlueFatFishPet")
+        self.setWindowTitle(WINDOW_TITLE)
         self.settings = QSettings(
             QSettings.IniFormat, QSettings.UserScope,
             "BlueFatFish", "BlueFatFishPet")
@@ -443,6 +553,13 @@ class InputPet(QWidget):
             "kb_bg_color", DEFAULT_THEME["kb_bg"])
         self.ms_bg_color = self.settings.value(
             "ms_bg_color", DEFAULT_THEME["ms_bg"])
+        # 旧版只保存当前配色。首次换主题时也保留原先的自定义颜色。
+        self._custom_palette = self.settings.value("custom_palette")
+        if self.theme_name == "自定义":
+            self._custom_palette = self._current_theme()
+        elif (not isinstance(self._custom_palette, dict)
+              or self._custom_palette.keys() != DEFAULT_THEME.keys()):
+            self._custom_palette = None
 
         self._custom_family = None
         custom_path = self.settings.value("custom_font_path", "")
@@ -455,17 +572,29 @@ class InputPet(QWidget):
         self.last_activity = 0.0
         self.show_ring = True
         self._ring_hover = False
+        self._hover_requested = False
+        self._overlay_visible = False
         self._dragging = False
         self._drag_pos = None
-        self._last_tick = time.time()
-        self._rendering_paused = False
-        self._paused_since = 0.0
+        self._last_tick = time.monotonic()
         self._kb_listener = None
         self._kb_mods = set()
         self._kb_pending_mods = set()
         self._kb_pressed_times = {}
+        # 中/英切换热键（Ctrl+F1，由 pynput 的全局钩子捕获）
+        self.ime_hotkey_enabled = self.settings.value(
+            "ime_hotkey_enabled", True, type=bool)
+        self.ime_hotkey_vk = int(self.settings.value("ime_hotkey_vk", 0x70))
+        self.ime_hotkey_mods = str(self.settings.value("ime_hotkey_mods", "ctrl"))
+        self._ime_capture = False
+        self._ime_last_trigger = 0.0
+        self._ime_holding = False
+        self._ime_switching = False
+        self._ime_capture_timer = QTimer(self)
+        self._ime_capture_timer.setSingleShot(True)
+        self._ime_capture_timer.timeout.connect(self._ime_capture_timeout)
         self._mouse_listener = None
-        self._pos_dialog = None
+        self._hotkey_dialog = None
         self._ring_menu = None
         self._menu_showing = False
         self._right_press_in_ring = False
@@ -476,34 +605,36 @@ class InputPet(QWidget):
         self.setFixedSize(int(BASE_W * self.scale),
                                  int(BASE_H * self.scale))
         avail = QApplication.primaryScreen().availableGeometry()
-        saved_x = int(self.settings.value("pos_x", -1))
-        saved_y = int(self.settings.value("pos_y", -1))
-        if saved_x >= 0 and saved_y >= 0:
-            self.move(saved_x, saved_y)
+        # 主屏左侧或上方的副屏使用负坐标。
+        if self.settings.contains("pos_x") and self.settings.contains("pos_y"):
+            self.move(int(self.settings.value("pos_x")),
+                      int(self.settings.value("pos_y")))
             self._clamp_to_screen()
         else:
             self.move(avail.center().x() - self.width() // 2,
-                                                         avail.bottom() - self.height() - 40)
+                      avail.bottom() - self.height() - 40)
 
+        self.setWindowIcon(self._make_tray_icon())
         self.build_tray()
 
         self.card_signal.connect(self._add_card)
         self.hover_signal.connect(self._on_hover_change)
         self.show_menu_signal.connect(self._show_ring_menu)
+        self.ime_captured_signal.connect(self._on_ime_captured)
 
         self.anim_timer = QTimer(self)
         self.anim_timer.setInterval(max(8, int(1000 / self.fps)))
         self.anim_timer.timeout.connect(self._on_anim_tick)
 
+        # 卡片静止和等待圆环恢复时，只在下次画面变化时唤醒。
+        self._wake_timer = QTimer(self)
+        self._wake_timer.setSingleShot(True)
+        self._wake_timer.setTimerType(Qt.PreciseTimer)
+        self._wake_timer.timeout.connect(self._on_anim_tick)
+
         self._topmost_timer = QTimer(self)
         self._topmost_timer.setInterval(TOPMOST_INTERVAL)
         self._topmost_timer.timeout.connect(self._enforce_topmost)
-        self._topmost_timer.start()
-
-        self._pos_sync_timer = QTimer(self)
-        self._pos_sync_timer.setInterval(300)
-        self._pos_sync_timer.timeout.connect(self._sync_pos_dialog)
-        self._pos_sync_timer.start()
 
         self._update_ring_cache()
         self._apply_mouse_mode()
@@ -558,34 +689,18 @@ class InputPet(QWidget):
         """
         s = self.scale
         region = self._ring_region()
-        if not self.adjust_mode and not self.cards:
-            # 静止状态：只有圆环需要接收鼠标，其余区域全部穿透
-            self.setMask(region)
-            return
-        card_h = int(CARD_H * self.card_size * s)
+        card_h = CARD_H * self.card_size
         for c in self.cards:
-            cw = c.get("w", 0)
-            if cw <= 0:
-                continue
-            # 掩码必须覆盖卡片"整段动画过程中所有会画出来的像素"，否则会被裁：
-            #   当前位置 / 动画起点(卡片从 BASE_W+SLIDE_IN_DIST 飞入)
-            #   / 目标位置 / 滑出终点(向左或向上滑 SLIDE_OUT_DIST)
-            #   并且把缩放余量算进去(淡入 0.88~1.0，淡出缩到 0.75)
-            xs = [c.get("x"), c.get("target_x")]
-            ys = [c.get("y"), c.get("target_y")]
-            if c["kind"] == "kb":
-                xs += [v - SLIDE_OUT_DIST for v in xs if v is not None]
-            else:
-                ys += [v - SLIDE_OUT_DIST for v in ys if v is not None]
-            pad = 4
-            w = int(cw * s) + pad * 2
-            h = int(card_h * 1.15) + pad * 2
-            for cx_ in [v for v in xs if v is not None]:
-                for cy_ in [v for v in ys if v is not None]:
-                    region = region.united(QRegion(
-                        int(cx_ * s) - pad, int(cy_ * s) - pad, w, h))
-        # 掩码不能超出窗口，否则 Qt 会按窗口裁剪，越界部分没有意义
-        self.setMask(region.intersected(QRegion(self.rect())))
+            # 每次位置变化都同步更新掩码，只需覆盖当前位置及淡出时
+            # 绘制的左移/上移范围。向外取整，另留 4px 给描边和抗锯齿。
+            dx = SLIDE_OUT_DIST if c["kind"] == "kb" else 0
+            dy = SLIDE_OUT_DIST if c["kind"] == "mouse" else 0
+            bounds = QRectF((c["x"] - dx) * s, (c["y"] - dy) * s,
+                            (c["w"] + dx) * s, (card_h + dy) * s)
+            rect = bounds.toAlignedRect().adjusted(-4, -4, 4, 4)
+            region |= QRegion(rect.intersected(self.rect()))
+        if region != self.mask():
+            self.setMask(region)
 
     def set_adjust_mode(self, on):
         self.adjust_mode = bool(on)
@@ -593,7 +708,7 @@ class InputPet(QWidget):
         self._apply_mouse_mode()
 
     def _on_hover_change(self, hovering):
-        if self._ring_hover != hovering:
+        if self._overlay_visible and self._ring_hover != hovering:
             self._ring_hover = hovering
             self.update()
 
@@ -601,22 +716,18 @@ class InputPet(QWidget):
         super().moveEvent(e)
         self._update_ring_cache()
 
-    # =================================================== 位置保存 / 位置对话框
+    # =================================================== 位置保存
     def _save_position(self):
         self.settings.setValue("pos_x", self.x())
         self.settings.setValue("pos_y", self.y())
 
-    def _sync_pos_dialog(self):
-        if self._pos_dialog is not None and self._pos_dialog.isVisible():
-            self._pos_dialog.sync_from_pet()
-
-    def open_position_dialog(self):
-        if self._pos_dialog is None:
-            self._pos_dialog = PositionDialog(self)
-        self._pos_dialog.sync_from_pet()
-        self._pos_dialog.show()
-        self._pos_dialog.raise_()
-        self._pos_dialog.activateWindow()
+    def open_hotkey_dialog(self):
+        if self._hotkey_dialog is None:
+            self._hotkey_dialog = HotkeyDialog(self)
+        self._hotkey_dialog.sync_from_pet()
+        self._hotkey_dialog.show()
+        self._hotkey_dialog.raise_()
+        self._hotkey_dialog.activateWindow()
 
     # =================================================== 圆环菜单
     def _show_ring_menu(self, gx, gy):
@@ -665,6 +776,14 @@ class InputPet(QWidget):
         act_ms.toggled.connect(self._on_toggle_mouse)
         parent.addAction(act_ms)
 
+        # 中/英切换热键：打开独立设置窗口（组合键可能较长，菜单里只做入口）
+        label = "切换热键：" + self._ime_hotkey_text() + "…"
+        if not self.ime_hotkey_enabled:
+            label += "（已停用）"
+        act_ime = QAction(label, parent)
+        act_ime.triggered.connect(self.open_hotkey_dialog)
+        parent.addAction(act_ime)
+
         # 显示时长
         dur_menu = parent.addMenu("显示时长")
         dur_group = QActionGroup(parent)
@@ -711,16 +830,26 @@ class InputPet(QWidget):
 
         # 主题色
         theme_menu = parent.addMenu("主题色")
-        theme_group = QActionGroup(parent)
-        for name in THEMES.keys():
-            act = QAction(name, parent, checkable=True)
+        theme_group = QActionGroup(theme_menu)
+        palettes = dict(THEMES)
+        if self._custom_palette:
+            palettes["自定义"] = self._custom_palette
+        for name, palette in palettes.items():
+            label = "我的配色" if name == "自定义" else name
+            act = QAction(_theme_icon(palette), label, theme_menu, checkable=True)
+            act.setIconVisibleInMenu(True)
             act.setChecked(name == self.theme_name)
+            # Windows 菜单的勾选标记会被图标占用，另以粗体突出当前项。
+            if act.isChecked():
+                font = act.font()
+                font.setBold(True)
+                act.setFont(font)
             act.triggered.connect(
                 lambda _=False, n=name: self.apply_theme(n))
             theme_menu.addAction(act)
             theme_group.addAction(act)
         theme_menu.addSeparator()
-        act_custom = QAction("自定义颜色…", parent)
+        act_custom = QAction("自定义颜色…", theme_menu)
         act_custom.triggered.connect(self._on_custom_theme)
         theme_menu.addAction(act_custom)
 
@@ -757,11 +886,6 @@ class InputPet(QWidget):
 
         parent.addSeparator()
 
-        # 调整位置
-        act_pos = QAction("调整位置…", parent)
-        act_pos.triggered.connect(self.open_position_dialog)
-        parent.addAction(act_pos)
-
         # 开机自启动
         act_auto = QAction("开机自启动", parent, checkable=True)
         act_auto.setChecked(self.auto_start)
@@ -773,47 +897,40 @@ class InputPet(QWidget):
         self.kb_enabled = checked
         self.settings.setValue("kb_enabled", checked)
         if not checked:
+            self._kb_mods.clear()
+            self._kb_pending_mods.clear()
+            self._kb_pressed_times.clear()
             self.cards = [c for c in self.cards if c["kind"] != "kb"]
-            self._relayout()
-        self.update()
+            self._update_card_layout()
 
     def _on_toggle_mouse(self, checked):
         self.mouse_enabled = checked
         self.settings.setValue("mouse_enabled", checked)
         if not checked:
             self.cards = [c for c in self.cards if c["kind"] != "mouse"]
-            self._relayout()
-        self.update()
+            self._update_card_layout()
 
     def _on_toggle_autostart(self, checked):
         self.auto_start = checked
         self.settings.setValue("auto_start", checked)
         self._apply_auto_start()
 
-    def _on_custom_theme(self):
-        cur = {
+    def _current_theme(self):
+        return {
             "kb_text": self.kb_text_color,
             "ms_text": self.ms_text_color,
             "kb_bg": self.kb_bg_color,
             "ms_bg": self.ms_bg_color,
         }
-        dlg = ThemeDialog(self, cur,
-                             self._resolve_font_family(),
-                                                    self.font_size, self.card_size)
-        if dlg.exec_() != QDialog.Accepted:
-            return
-        theme = dlg.result_theme()
-        self.theme_name = "自定义"
-        self.kb_text_color = theme["kb_text"]
-        self.ms_text_color = theme["ms_text"]
-        self.kb_bg_color = theme["kb_bg"]
-        self.ms_bg_color = theme["ms_bg"]
-        self.settings.setValue("theme_name", "自定义")
-        self.settings.setValue("kb_text_color", self.kb_text_color)
-        self.settings.setValue("ms_text_color", self.ms_text_color)
-        self.settings.setValue("kb_bg_color", self.kb_bg_color)
-        self.settings.setValue("ms_bg_color", self.ms_bg_color)
-        self.update()
+
+    def _on_custom_theme(self):
+        dlg = ThemeDialog(
+            self, self._current_theme(), self._resolve_font_family(),
+            self.font_size, self.card_size)
+        if dlg.exec_() == QDialog.Accepted:
+            self._custom_palette = dlg.result_theme()
+            self.apply_theme("自定义")
+        dlg.deleteLater()
 
     def _on_browse_font(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -893,10 +1010,12 @@ class InputPet(QWidget):
         L, T = avail.left(), avail.top()
         R, B = avail.right(), avail.bottom()
 
-        min_x = L - w + MIN_VISIBLE
-        max_x = R - MIN_VISIBLE + 1
-        min_y = T - h + MIN_VISIBLE
-        max_y = B - MIN_VISIBLE + 1
+        # 拖动是唯一的位置调整入口，靠近屏幕边缘时保留完整的圆环抓手。
+        margin = math.ceil((RING_R + RING_HIT_PAD) * self.scale)
+        min_x = L + margin - w // 2
+        max_x = R + 1 - margin - w // 2
+        min_y = T + margin - h // 2
+        max_y = B + 1 - margin - h // 2
 
         nx = max(min_x, min(self.x(), max_x))
         ny = max(min_y, min(self.y(), max_y))
@@ -905,8 +1024,8 @@ class InputPet(QWidget):
 
     # =================================================== 系统托盘
     def _app_icon(self):
-        """仓库自带图标文件；按 ips.png -> ips.ico -> icon.png 顺序查找。"""
-        for name in ("ips.png", "ips.ico", "icon.png"):
+        """托盘优先用多尺寸 ICO，小图标可以直接选用原生尺寸。"""
+        for name in ("ips.ico", "ips.png", "icon.png"):
             path = os.path.join(BASE_DIR, name)
             if os.path.exists(path):
                 ico = QIcon(path)
@@ -930,43 +1049,54 @@ class InputPet(QWidget):
 
     def build_tray(self):
         self.tray = None
+        self._tray_menu = None
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
-        icon = self._make_tray_icon()
+        icon = self.windowIcon()
+        if icon.isNull():
+            icon = self._make_tray_icon()
         self.tray = QSystemTrayIcon(icon, self)
-        self.tray.setToolTip("键盘 + 鼠标 输入显示")
+        self.tray.setToolTip("InputShow · 键鼠显示与中英切换")
 
-        # 托盘的菜单和圆环菜单结构一致，方便一致体验
-        tmenu = QMenu(self)
-
-        act_adjust = QAction("拖动模式", self, checkable=True)
-        act_adjust.setChecked(self.adjust_mode)
-
-        def _sync_check(checked):
-            self.set_adjust_mode(checked)
-            act_adjust.setChecked(self.adjust_mode)
-
-        act_adjust.toggled.connect(_sync_check)
-        tmenu.addAction(act_adjust)
-
-        settings_menu = tmenu.addMenu("设置")
-        self._populate_settings_menu(settings_menu)
-
-        tmenu.addSeparator()
-
-        act_show = QAction("显示 / 隐藏", self)
-        act_show.triggered.connect(self.toggle_visible)
-        tmenu.addAction(act_show)
-
-        tmenu.addSeparator()
-
-        act_quit = QAction("退出", self)
-        act_quit.triggered.connect(QApplication.quit)
-        tmenu.addAction(act_quit)
-
-        self.tray.setContextMenu(tmenu)
+        # 托盘菜单常驻同一个 QMenu，每次弹出前重建：否则热键文字、勾选状态会
+        # 停留在启动时的旧值（典型表现就是改了热键仍显示默认组合）。
+        self._tray_menu = QMenu(self)
+        self._tray_menu.aboutToShow.connect(self._rebuild_tray_menu)
+        self._rebuild_tray_menu()
+        self.tray.setContextMenu(self._tray_menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
+
+    def _rebuild_tray_menu(self):
+        menu = self._tray_menu
+        if menu is None:
+            return
+        # clear() 只移除子菜单的入口，旧的 QMenu 及其全部动作仍归托盘所有。
+        for action in menu.actions():
+            submenu = action.menu()
+            if submenu is not None:
+                submenu.deleteLater()
+        menu.clear()
+
+        act_adjust = QAction("拖动模式", menu, checkable=True)
+        act_adjust.setChecked(self.adjust_mode)
+        act_adjust.toggled.connect(self.set_adjust_mode)
+        menu.addAction(act_adjust)
+
+        settings_menu = menu.addMenu("设置")
+        self._populate_settings_menu(settings_menu)
+
+        menu.addSeparator()
+
+        act_show = QAction("显示 / 隐藏", menu)
+        act_show.triggered.connect(self.toggle_visible)
+        menu.addAction(act_show)
+
+        menu.addSeparator()
+
+        act_quit = QAction("退出", menu)
+        act_quit.triggered.connect(QApplication.quit)
+        menu.addAction(act_quit)
 
     def _on_tray_activated(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -974,9 +1104,11 @@ class InputPet(QWidget):
 
     # =================================================== 主题
     def apply_theme(self, name):
-        if name not in THEMES:
+        theme = self._custom_palette if name == "自定义" else THEMES.get(name)
+        if not theme:
             return
-        theme = THEMES[name]
+        if self._custom_palette:
+            self.settings.setValue("custom_palette", self._custom_palette)
         self.theme_name = name
         self.kb_text_color = theme["kb_text"]
         self.ms_text_color = theme["ms_text"]
@@ -993,6 +1125,8 @@ class InputPet(QWidget):
     def set_kb_dur(self, s):
         self.kb_dur = s
         self.settings.setValue("kb_dur", s)
+        if self.cards:
+            self._on_anim_tick()
 
     def set_scale(self, v):
         old_center = self.geometry().center()
@@ -1006,27 +1140,22 @@ class InputPet(QWidget):
         self._clamp_to_screen()
         self._save_position()
         self._update_ring_cache()
-        self._relayout()
-        self._apply_mouse_mode()
-        self.update()
+        self._update_card_layout()
 
     def set_card_size(self, v):
         self.card_size = float(v)
         self.settings.setValue("card_size", v)
-        self._relayout()
-        self.update()
+        self._update_card_layout()
 
     def set_font(self, key):
         self.font_key = key
         self.settings.setValue("font_key", key)
-        self._relayout()
-        self.update()
+        self._update_card_layout()
 
     def set_font_size(self, sz):
         self.font_size = int(sz)
         self.settings.setValue("font_size", int(sz))
-        self._relayout()
-        self.update()
+        self._update_card_layout()
 
     def set_fps(self, v):
         self.fps = int(v)
@@ -1066,7 +1195,47 @@ class InputPet(QWidget):
             self._update_ring_cache()
             self._enforce_topmost()
 
+    def _on_external_show(self):
+        """另一个实例启动时，把本实例叫到前台。"""
+        self._clamp_to_screen()
+        self.show()
+        self._update_ring_cache()
+        self._enforce_topmost()
+
     # =================================================== 事件
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._overlay_visible = True
+        self._topmost_timer.start()
+
+    def hideEvent(self, event):
+        self._overlay_visible = False
+        self.anim_timer.stop()
+        self._wake_timer.stop()
+        self._topmost_timer.stop()
+        self._right_press_in_ring = False
+        self._ring_hover = self._hover_requested = False
+        self._kb_mods.clear()
+        self._kb_pending_mods.clear()
+        self._kb_pressed_times.clear()
+        self.cards.clear()
+        self.show_ring = True
+        self._refresh_mask()
+        super().hideEvent(event)
+
+    def nativeEvent(self, event_type, message):
+        """接收第二个实例投递的“显示窗口”消息。"""
+        try:
+            if bytes(event_type) == b"windows_generic_MSG":
+                msg = ctypes.cast(
+                    int(message), ctypes.POINTER(wintypes.MSG)).contents
+                if msg.message == SHOW_MESSAGE:
+                    self._on_external_show()
+                    return True, 0
+        except Exception:
+            pass
+        return super().nativeEvent(event_type, message)
+
     def mousePressEvent(self, e):
         # 调整模式下才可能收到鼠标事件（掩码已限制可点区域）
         if not self.adjust_mode:
@@ -1094,13 +1263,9 @@ class InputPet(QWidget):
 
     # =================================================== 卡片
     def _add_card(self, text, kind):
-        if self._rendering_paused:
-            if time.time() - self._paused_since > RENDER_PAUSE_TIMEOUT:
-                self._rendering_paused = False
-            else:
-                return
-
-        now = time.time()
+        if not self._overlay_visible:
+            return
+        now = time.monotonic()
 
         same_kind = [c for c in self.cards if c["kind"] == kind]
         if len(same_kind) >= MAX_VISIBLE:
@@ -1112,28 +1277,23 @@ class InputPet(QWidget):
             "target_x": 0, "target_y": 0,
         }
         self.cards.append(card)
-        self._relayout()
-
-        for c in self.cards:
-            if c["x"] is None:
-                if c["kind"] == "kb":
-                    c["x"] = BASE_W + SLIDE_IN_DIST
-                    c["y"] = c["target_y"]
-                else:
-                    c["x"] = c["target_x"]
-                    c["y"] = BASE_H + SLIDE_IN_DIST
-
         self.last_activity = now
         self.show_ring = False
-        self.update()
+        self._update_card_layout()
 
-        if not self.anim_timer.isActive():
-            self._last_tick = now
-            self.anim_timer.start()
-
-        # 有卡片时必须重设掩码：setMask 会裁剪绘制，掩码里没有卡片的位置
-        # 卡片就画不出来（静止时掩码只含圆环）。
+    def _update_card_layout(self):
+        """新增卡片或修改显示设置时，立即重排并中断静止等待。"""
+        self._wake_timer.stop()
+        if self.cards:
+            self._relayout()
+            if not self.anim_timer.isActive():
+                self._last_tick = time.monotonic()
+                self.anim_timer.start()
+        else:
+            self.anim_timer.stop()
+            self.show_ring = True
         self._refresh_mask()
+        self.update()
 
     def _relayout(self):
         if not self.cards:
@@ -1160,51 +1320,75 @@ class InputPet(QWidget):
             c["w"] = w
             c["target_x"] = x
             c["target_y"] = row_center_y - card_h / 2
+            if c["x"] is None:
+                if c["kind"] == "kb":
+                    c["x"] = BASE_W + SLIDE_IN_DIST
+                    c["y"] = c["target_y"]
+                else:
+                    c["x"] = x
+                    c["y"] = BASE_H + SLIDE_IN_DIST
             x += w + CARD_GAP
 
+    def _wait_for_frame(self, seconds):
+        self.anim_timer.stop()
+        self._wake_timer.start(max(1, math.ceil(seconds * 1000)))
+
     def _on_anim_tick(self):
-        now = time.time()
+        now = time.monotonic()
         dt = now - self._last_tick
         self._last_tick = now
 
-        before = len(self.cards)
-        self.cards = [c for c in self.cards
-                      if now - c["start"] < self.kb_dur]
-        if len(self.cards) != before:
+        # 卡片按加入时间排列，最早的一张决定何时需要淡出。
+        expired = False
+        while self.cards and now - self.cards[0]["start"] >= self.kb_dur:
+            self.cards.pop(0)
+            expired = True
+        if expired:
             self._relayout()
-            for c in self.cards:
-                if c["x"] is None:
-                    c["x"] = c["target_x"]
-                if c["y"] is None:
-                    c["y"] = c["target_y"]
-            # 数量一变就重算掩码：少了要缩回去（否则残留掩码继续挡鼠标），
-            # 多了要扩开（否则卡片被裁）
-            self._refresh_mask()
-
-        k = 1 - math.exp(-dt / 0.055)
-        for c in self.cards:
-            if c["x"] is not None and c["target_x"] is not None:
-                c["x"] += (c["target_x"] - c["x"]) * k
-            if c["y"] is not None and c["target_y"] is not None:
-                c["y"] += (c["target_y"] - c["y"]) * k
 
         if not self.cards:
-            if now - self.last_activity >= IDLE_RING_DELAY:
-                self.show_ring = True
+            if expired:
+                self._refresh_mask()
+            delay = self.last_activity + IDLE_RING_DELAY - now
+            if delay > 0:
+                self._wait_for_frame(delay)
+            else:
                 self.anim_timer.stop()
+                self._wake_timer.stop()
+                self.show_ring = True
+            self.update()
+            return
 
-        self.update()
+        k = 1 - math.exp(-dt / 0.055)
+        moved = False
+        moving = False
+        for c in self.cards:
+            for axis, target in (("x", "target_x"), ("y", "target_y")):
+                delta = c[target] - c[axis]
+                if not delta:
+                    continue
+                moved = True
+                # 小于十分之一逻辑像素时归位，避免指数逼近导致永久刷新。
+                if abs(delta) < 0.1:
+                    c[axis] = c[target]
+                else:
+                    c[axis] += delta * k
+                    moving = True
 
-        # 每帧都重算掩码：卡片在飞入/滑出途中位置一直在变，只在"新增卡片"时
-        # 更新会让掩码停留在过期状态，导致窗口中已经可见的卡片被裁掉
-        # （实测连续输入时 428 帧里有 152 帧存在裁切）。
-        if self.anim_timer.isActive():
+        if moved or expired:
             self._refresh_mask()
+
+        until_fade = self.cards[0]["start"] + self.kb_dur - FADE_OUT - now
+        fading_in = now - self.cards[-1]["start"] < FADE_IN
+        if not moving and not fading_in and until_fade > 0:
+            self._wait_for_frame(until_fade)
+        elif not self.anim_timer.isActive():
+            self._wake_timer.stop()
+            self.anim_timer.start()
+        self.update()
 
     # =================================================== 绘制
     def paintEvent(self, _):
-        if self._rendering_paused:
-            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.scale(self.scale, self.scale)
@@ -1214,7 +1398,7 @@ class InputPet(QWidget):
         cx, cy = BASE_W / 2, BASE_H / 2
 
         if self.cards:
-            self._draw_cards(p, time.time())
+            self._draw_cards(p, time.monotonic())
         elif self.show_ring or self.adjust_mode or self._ring_hover:
             self._draw_ring(p, cx, cy,
                             highlight=self._dragging or self._ring_hover)
@@ -1245,6 +1429,8 @@ class InputPet(QWidget):
         ms_col = QColor(self.ms_text_color)
         kb_bg = QColor(self.kb_bg_color)
         ms_bg = QColor(self.ms_bg_color)
+        kb_edge = _card_edge(kb_col, True, self.theme_name)
+        ms_edge = _card_edge(ms_col, False, self.theme_name)
 
         card_h = CARD_H * self.card_size
         radius = CARD_RADIUS * self.card_size
@@ -1278,9 +1464,9 @@ class InputPet(QWidget):
                 scale_anim = 1.0
 
             if c["kind"] == "mouse":
-                edge, fill, tcol = C_MS_EDGE, ms_bg, ms_col
+                edge, fill, tcol = ms_edge, ms_bg, ms_col
             else:
-                edge, fill, tcol = C_KB_EDGE, kb_bg, kb_col
+                edge, fill, tcol = kb_edge, kb_bg, kb_col
 
             w = c["w"]
             x = c["x"] + slide_x
@@ -1375,12 +1561,16 @@ class InputPet(QWidget):
             if prev is None:
                 return False
             if isinstance(prev, float):
-                return time.time() - prev > KEY_STUCK_TIMEOUT
+                return time.monotonic() - prev > KEY_STUCK_TIMEOUT
             return False
 
         def on_press(key):
             try:
-                if not self.kb_enabled:
+                if self._ime_hotkey_hit(key):
+                    # 组合已被切换提示替代，松开时不再逐个弹出 Ctrl / Shift / Alt。
+                    self._kb_pending_mods.clear()
+                    return
+                if not self._overlay_visible or not self.kb_enabled:
                     return
                 if isinstance(key, keyboard.Key) and key in MOD:
                     label = MOD[key]
@@ -1389,7 +1579,7 @@ class InputPet(QWidget):
                     if (label in self._kb_pressed_times
                             and not _is_stuck(label)):
                         return
-                    self._kb_pressed_times[label] = time.time()
+                    self._kb_pressed_times[label] = time.monotonic()
                     return
 
                 if isinstance(key, keyboard.Key):
@@ -1412,7 +1602,7 @@ class InputPet(QWidget):
                                               if m in self._kb_mods]
                     text = "+".join(parts + [lab])
                 else:
-                    self._kb_pressed_times[lab] = time.time()
+                    self._kb_pressed_times[lab] = time.monotonic()
                     text = lab
 
                 self.card_signal.emit(text, "kb")
@@ -1421,6 +1611,9 @@ class InputPet(QWidget):
 
         def on_release(key):
             try:
+                self._ime_hotkey_release(key)
+                if not self._overlay_visible or not self.kb_enabled:
+                    return
                 if isinstance(key, keyboard.Key) and key in MOD:
                     label = MOD[key]
                     self._kb_mods.discard(label)
@@ -1428,7 +1621,7 @@ class InputPet(QWidget):
                     self._kb_pending_mods.discard(label)
                     start = self._kb_pressed_times.pop(label, None)
                     if was_pending and isinstance(start, float):
-                        dur = time.time() - start
+                        dur = time.monotonic() - start
                         if dur >= LONG_PRESS_THRESHOLD:
                             self.card_signal.emit(
                                 _format_duration(label, dur), "kb")
@@ -1445,7 +1638,7 @@ class InputPet(QWidget):
 
                 start = self._kb_pressed_times.pop(lab, None)
                 if isinstance(start, float):
-                    dur = time.time() - start
+                    dur = time.monotonic() - start
                     if dur >= LONG_PRESS_THRESHOLD:
                         self.card_signal.emit(
                             _format_duration(lab, dur), "kb")
@@ -1459,7 +1652,194 @@ class InputPet(QWidget):
         except Exception:
             self._kb_listener = None
 
-    # =================================================== 鼠标监听
+    # =================================================== 中/英切换热键
+    IME_MODIFIER_VKS = (0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C)
+
+    def _key_vk(self, key):
+        vk = getattr(key, "vk", None)
+        if vk is None:
+            vk = getattr(getattr(key, "value", None), "vk", None)
+        return vk
+
+    def _mods_now(self):
+        """当前按住的修饰键（问系统要，跟按键显示开关无关）。"""
+        try:
+            import ctypes as _ct
+            u = _ct.windll.user32
+            parts = []
+            if u.GetAsyncKeyState(0x11) & 0x8000:
+                parts.append("ctrl")
+            if u.GetAsyncKeyState(0x10) & 0x8000:
+                parts.append("shift")
+            if u.GetAsyncKeyState(0x12) & 0x8000:
+                parts.append("alt")
+            if (u.GetAsyncKeyState(0x5B) | u.GetAsyncKeyState(0x5C)) & 0x8000:
+                parts.append("win")
+            return "+".join(parts)
+        except Exception:
+            return ""
+
+    def _ime_hotkey_hit(self, key):
+        """pynput 全局钩子的入口：负责录制热键与触发切换。"""
+        if ime_mode is None:
+            return False
+        vk = self._key_vk(key)
+        if vk is None or vk in self.IME_MODIFIER_VKS:
+            return False
+
+        if self._ime_capture:
+            if vk == 0x1B:      # Esc 取消录制，否则会一直停留在"等待按键"
+                self._ime_capture = False
+                self._ime_log("capture cancelled by esc")
+                self.card_signal.emit("已取消", "kb")
+                self.ime_capture_state.emit("cancelled")
+                return True
+            mods = self._mods_now()
+            if not mods:
+                return False
+            self._ime_capture = False
+            # QSettings / QTimer 不是线程安全的，交给 GUI 线程落盘与停表
+            self.ime_captured_signal.emit(int(vk), mods)
+            return True
+
+        if not self.ime_hotkey_enabled:
+            return False
+        if vk != self.ime_hotkey_vk:
+            return False
+        if self._mods_now() != self.ime_hotkey_mods:
+            return False
+        if self._ime_holding:
+            # 按住不放时系统会连发 keydown，只认第一次；但如果其实已经松手
+            # （释放事件可能没送到），这里自愈，否则热键会永久失效。
+            still_down = False
+            try:
+                import ctypes as _ct
+                still_down = bool(_ct.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+            except Exception:
+                still_down = False
+            if still_down:
+                return True
+            self._ime_holding = False
+        self._ime_holding = True
+        self._ime_last_trigger = time.time()
+        # 切换要跨进程 SendMessage + 等待复读，绝不能放在 pynput 的键盘钩子线程里：
+        # 低层钩子超时会被系统直接摘掉，之后按键显示和热键都失灵。
+        # _ime_switch 内部会另起线程，这里只做一次入队。
+        self._ime_switch(show_card=True)
+        return True
+
+    def _ime_hotkey_release(self, key):
+        vk = self._key_vk(key)
+        if vk is not None and vk == self.ime_hotkey_vk:
+            self._ime_holding = False
+
+    def _vk_name(self, vk):
+        names = {
+            0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause",
+            0x14: "Caps", 0x1B: "Esc", 0x20: "Space", 0x21: "PgUp",
+            0x22: "PgDn", 0x23: "End", 0x24: "Home", 0x25: "←",
+            0x26: "↑", 0x27: "→", 0x28: "↓", 0x2D: "Ins", 0x2E: "Del",
+            0x90: "Num", 0x91: "Scroll",
+        }
+        if vk in names:
+            return names[vk]
+        if 0x70 <= vk <= 0x87:
+            return "F%d" % (vk - 0x6F)
+        if 48 <= vk <= 57 or 65 <= vk <= 90:
+            return chr(vk)
+        if 0x60 <= vk <= 0x69:
+            return "Num%d" % (vk - 0x60)
+        return "VK%d" % vk
+
+    def _ime_hotkey_text(self):
+        names = {"ctrl": "Ctrl", "shift": "Shift", "alt": "Alt", "win": "Win"}
+        parts = [names.get(m, m) for m in self.ime_hotkey_mods.split("+") if m]
+        return "+".join(parts + [self._vk_name(self.ime_hotkey_vk)])
+
+    def _ime_start_capture(self):
+        self._ime_capture = True
+        self._ime_capture_timer.start(6000)
+        self._ime_log("capture start, waiting for combo")
+        self.card_signal.emit("请按组合键", "kb")
+        self.ime_capture_state.emit("started")
+
+    def _ime_capture_timeout(self):
+        if self._ime_capture:
+            self._ime_capture = False
+            self._ime_log("capture timeout")
+            self.card_signal.emit("未捕获到组合键", "kb")
+            self.ime_capture_state.emit("timeout")
+
+    def cancel_ime_capture(self):
+        """取消正在进行的录制（GUI 线程调用）。"""
+        if not self._ime_capture:
+            return
+        self._ime_capture = False
+        self._ime_capture_timer.stop()
+        self.ime_capture_state.emit("cancelled")
+
+    def set_ime_hotkey(self, vk, mods, show_card=False):
+        self.ime_hotkey_vk = int(vk)
+        self.ime_hotkey_mods = str(mods)
+        self.settings.setValue("ime_hotkey_vk", self.ime_hotkey_vk)
+        self.settings.setValue("ime_hotkey_mods", self.ime_hotkey_mods)
+        self.settings.sync()
+        self._ime_log("hotkey -> vk=%d mods=%s"
+                      % (self.ime_hotkey_vk, self.ime_hotkey_mods))
+        if show_card:
+            self.card_signal.emit("已设为 " + self._ime_hotkey_text(), "kb")
+
+    def _on_ime_captured(self, vk, mods):
+        self._ime_capture_timer.stop()
+        self.set_ime_hotkey(vk, mods, show_card=True)
+        self.ime_capture_state.emit("ok")
+
+    def _ime_switch(self, show_card=True):
+        """切一次中/英。放到后台线程执行，避免卡住 UI 或键盘钩子。"""
+        if self._ime_switching:
+            return
+        self._ime_switching = True
+        threading.Thread(
+            target=self._ime_switch_worker,
+            args=(show_card,), daemon=True).start()
+
+    def _ime_switch_worker(self, show_card):
+        try:
+            state = None
+            try:
+                state = ime_mode.toggle() if ime_mode is not None else None
+            except Exception as exc:
+                self._ime_log("toggle exception: %r" % (exc,))
+            self._ime_log("switch -> %r  %s" % (
+                state,
+                getattr(ime_mode, "last_info", "") if ime_mode else ""))
+            if show_card:
+                if state == "zh":
+                    self.card_signal.emit("中文", "kb")
+                elif state == "en":
+                    self.card_signal.emit("英文", "kb")
+                elif getattr(ime_mode, "last_info", {}).get("reason") == "unsupported-layout":
+                    self.card_signal.emit("请先选择中文输入法", "kb")
+                else:
+                    self.card_signal.emit("中英切换失败", "kb")
+        finally:
+            self._ime_switching = False
+
+    def _ime_log(self, msg):
+        try:
+            base = BASE_DIR
+            if getattr(sys, "frozen", False):
+                base = os.path.dirname(os.path.abspath(sys.executable))
+            path = os.path.join(base, "ime_hotkey.log")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("%s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+        except Exception:
+            pass
+
+    def _on_toggle_ime_hotkey(self, on):
+        self.ime_hotkey_enabled = bool(on)
+        self.settings.setValue("ime_hotkey_enabled", self.ime_hotkey_enabled)
+
     def _start_mouse_listener(self):
         try:
             from pynput import mouse
@@ -1481,10 +1861,11 @@ class InputPet(QWidget):
 
         def on_click(x, y, button, pressed):
             try:
+                if not self._overlay_visible:
+                    return
                 # 右键：按下时在圆环内记一笔，抬起时弹菜单；
                 # 同时和左键/中键一样显示卡片，不再直接 return 掉。
-                if (button == mouse.Button.right
-                        and self.isVisible()):
+                if button == mouse.Button.right:
                     if pressed:
                         self._right_press_in_ring = _in_ring(x, y)
                     else:
@@ -1508,7 +1889,7 @@ class InputPet(QWidget):
 
         def on_scroll(x, y, dx, dy):
             try:
-                if not self.mouse_enabled:
+                if not self._overlay_visible or not self.mouse_enabled:
                     return
                 if dy > 0:
                     self.card_signal.emit("滚轮↑", "mouse")
@@ -1519,12 +1900,13 @@ class InputPet(QWidget):
 
         def on_move(x, y):
             try:
-                if not self.isVisible():
-                    if self._ring_hover:
-                        self.hover_signal.emit(False)
+                if not self._overlay_visible:
                     return
                 h = _in_ring(x, y)
-                if h != self._ring_hover:
+                # 钩子线程不调用 QWidget。按上次已发送的状态去重，
+                # 即使 GUI 尚未处理进入事件，也不会吞掉紧随其后的离开。
+                if h != self._hover_requested:
+                    self._hover_requested = h
                     self.hover_signal.emit(h)
             except Exception:
                 pass
@@ -1541,18 +1923,11 @@ class InputPet(QWidget):
 # ==========================================================
 #  单实例
 # ==========================================================
-def _notify_existing_instance():
-    socket = QLocalSocket()
-    socket.connectToServer(SERVER_NAME)
-    if socket.waitForConnected(300):
-        socket.write(b"show\n")
-        socket.waitForBytesWritten(500)
-        socket.disconnectFromServer()
-        return True
-    return False
-
-
 def main():
+    # 先抢单实例锁再创建 QApplication：第二个实例无需加载 Qt 即可退出。
+    if not _acquire_instance():
+        sys.exit(0)
+
     app = QApplication(sys.argv)
     app.setApplicationName("输入显示")
     app.setQuitOnLastWindowClosed(False)
@@ -1561,35 +1936,10 @@ def main():
                    "Microsoft YaHei", "PingFang SC", "sans-serif"])
     app.setFont(f)
 
-    if _notify_existing_instance():
-        sys.exit(0)
-
-    QLocalServer.removeServer(SERVER_NAME)
-    server = QLocalServer()
-    server.listen(SERVER_NAME)
-
     pet = InputPet()
     pet.show()
     pet._update_ring_cache()
     pet._enforce_topmost()
-
-    def on_new_connection():
-        while server.hasPendingConnections():
-            conn = server.nextPendingConnection()
-            conn.readyRead.connect(lambda c=conn: _handle_client(c))
-            conn.disconnected.connect(conn.deleteLater)
-
-    def _handle_client(conn):
-        try:
-            data = bytes(conn.readAll()).strip()
-            if data.startswith(b"show"):
-                pet.show()
-                pet._update_ring_cache()
-                pet._enforce_topmost()
-        except Exception:
-            pass
-
-    server.newConnection.connect(on_new_connection)
 
     sys.exit(app.exec_())
 

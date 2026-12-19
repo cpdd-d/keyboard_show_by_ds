@@ -31,55 +31,36 @@ set UPXDIR=C:\upx
 
 rem ---- locate python ----
 set PY=
-where py >nul 2>nul && set PY=py -3
+rem Prefer the interpreter on PATH that actually has PyQt5 installed.
+where python >nul 2>nul && set PY=python
+if defined PY (
+  %PY% -c "import PyQt5, pynput" >nul 2>&1 || set PY=
+)
+rem PATH 上的 python 可能是不带依赖的新版本（例如 3.14），按版本再找一遍
 if not defined PY (
-  where python >nul 2>nul && set PY=python
+  py -3.13 -c "import PyQt5, pynput" >nul 2>&1 && set PY=py -3.13
 )
 if not defined PY (
-  echo [ERROR] Python not found. Install Python 3 and retry.
+  where py >nul 2>nul && set PY=py -3
+)
+if defined PY (
+  %PY% -c "import PyQt5, pynput" >nul 2>&1 || set PY=
+)
+if not defined PY (
+  echo [ERROR] No Python with PyQt5 + pynput found. Install them and retry.
   exit /b 1
 )
 
 rem ---- common PyInstaller options ----
-set OPTS=--noconfirm --windowed
-set OPTS=%OPTS% --hidden-import=pynput.keyboard._win32
-set OPTS=%OPTS% --hidden-import=pynput.mouse._win32
-set OPTS=%OPTS% --hidden-import=PyQt5.QtNetwork
-set OPTS=%OPTS% --exclude-module PyQt5.QtWebEngineWidgets
-set OPTS=%OPTS% --exclude-module PyQt5.QtWebEngineCore
-set OPTS=%OPTS% --exclude-module PyQt5.QtQuick
-set OPTS=%OPTS% --exclude-module PyQt5.QtQml
-set OPTS=%OPTS% --exclude-module PyQt5.QtMultimedia
-set OPTS=%OPTS% --exclude-module PyQt5.QtMultimediaWidgets
-set OPTS=%OPTS% --exclude-module PyQt5.QtBluetooth
-set OPTS=%OPTS% --exclude-module PyQt5.QtDesigner
-set OPTS=%OPTS% --exclude-module PyQt5.QtHelp
-set OPTS=%OPTS% --exclude-module PyQt5.QtLocation
-set OPTS=%OPTS% --exclude-module PyQt5.QtNfc
-set OPTS=%OPTS% --exclude-module PyQt5.QtPositioning
-set OPTS=%OPTS% --exclude-module PyQt5.QtSerialPort
-set OPTS=%OPTS% --exclude-module PyQt5.QtSql
-set OPTS=%OPTS% --exclude-module PyQt5.QtTest
-set OPTS=%OPTS% --exclude-module PyQt5.QtWebChannel
-set OPTS=%OPTS% --exclude-module PyQt5.QtWebSockets
-set OPTS=%OPTS% --exclude-module PyQt5.QtXml
-set OPTS=%OPTS% --exclude-module PyQt5.QtXmlPatterns
-set OPTS=%OPTS% --exclude-module matplotlib
-set OPTS=%OPTS% --exclude-module numpy
-set OPTS=%OPTS% --exclude-module scipy
-set OPTS=%OPTS% --exclude-module PIL
-set OPTS=%OPTS% --exclude-module tkinter
-set OPTS=%OPTS% --exclude-module unittest
-set OPTS=%OPTS% --exclude-module pydoc
-
-if exist "%ICON%" set OPTS=%OPTS% -i "%ICON%"
+rem 具体的 hiddenimports / excludes / 产物裁剪都在 spec 文件里，
+rem 两个模式共用 build_trim.py 的裁剪清单，避免 CLI 与 spec 两套配置漂移。
+set OPTS=--noconfirm --clean
 
 rem UPX shrinks the Qt DLLs a lot. It cannot pack python3*.dll and prints a
 rem "NotCompressibleException" warning, but PyInstaller skips that file and the
 rem build stays valid (verified). Set UPX_NO=1 to disable compression.
-if "%UPX_NO%"=="1" (
-  set OPTS=%OPTS% --noupx
-) else (
+rem Both spec files read UPX_NO directly. --noupx cannot be combined with a spec.
+if not "%UPX_NO%"=="1" (
   if exist "%UPXDIR%" set OPTS=%OPTS% --upx-dir "%UPXDIR%"
 )
 
@@ -94,8 +75,7 @@ exit /b 1
 :onedir
 echo.
 echo === ONEDIR -^> dist\inputshow_portable\  (recommended, no temp extraction) ===
-if exist build\inputshow_portable rmdir /s /q build\inputshow_portable
-%PY% -m PyInstaller %OPTS% --clean --onedir --name inputshow_portable main.py
+%PY% -m PyInstaller %OPTS% inputshow_portable.spec
 if errorlevel 1 goto fail
 echo Built: dist\inputshow_portable\inputshow_portable.exe
 if /i "%MODE%"=="onedir" goto done
@@ -103,8 +83,7 @@ if /i "%MODE%"=="onedir" goto done
 :onefile
 echo.
 echo === ONEFILE -^> dist\inputshow.exe  (unpacks to a temp folder on every run) ===
-if exist build\inputshow rmdir /s /q build\inputshow
-%PY% -m PyInstaller %OPTS% --clean --onefile --name inputshow main.py
+%PY% -m PyInstaller %OPTS% inputshow.spec
 if errorlevel 1 goto fail
 echo Built: dist\inputshow.exe
 goto done
@@ -112,13 +91,11 @@ goto done
 :both
 echo.
 echo === ONEDIR ===
-if exist build\inputshow_portable rmdir /s /q build\inputshow_portable
-%PY% -m PyInstaller %OPTS% --clean --onedir --name inputshow_portable main.py
+%PY% -m PyInstaller %OPTS% inputshow_portable.spec
 if errorlevel 1 goto fail
 echo.
 echo === ONEFILE ===
-if exist build\inputshow rmdir /s /q build\inputshow
-%PY% -m PyInstaller %OPTS% --clean --onefile --name inputshow main.py
+%PY% -m PyInstaller %OPTS% inputshow.spec
 if errorlevel 1 goto fail
 goto done
 

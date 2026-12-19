@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="-4 -4 264 264">
+  <title>InputShow · 中英切换</title>
+  <defs>
+    <linearGradient id="blue" x1="0%" y1="0%" x2="35%" y2="100%">
+      <stop stop-color="#557CFF"/>
+      <stop offset="1" stop-color="#2845DC"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0%" y1="0%" x2="30%" y2="100%">
+      <stop stop-color="#FFE9A6"/>
+      <stop offset="1" stop-color="#FFBB4D"/>
+    </linearGradient>
+  </defs>
+  <!-- Clockwise switch arrows -->
+  <g fill="#567DE7">
+    <path d="M164 16h16a48 48 0 0 1 48 46h18l-30 27-30-27h16a22 22 0 0 0-22-20h-16z"/>
+    <path d="M92 240H76a48 48 0 0 1-48-46H10l30-27 30 27H54a22 22 0 0 0 22 20h16z"/>
+  </g>
+  <!-- Back keycap -->
+  <rect x="2" y="3" width="144" height="154" rx="40" fill="#142878" stroke="#B8D7FF" stroke-width="4"/>
+  <rect x="5" y="6" width="138" height="132" rx="35" fill="url(#blue)"/>
+  <path d="M24 40h96v48H24z M72 18v107" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linejoin="round"/>
+  <!-- Front keycap -->
+  <rect x="110" y="99" width="144" height="154" rx="40" fill="#C27316" stroke="#202B64" stroke-width="4"/>
+  <rect x="113" y="102" width="138" height="132" rx="35" fill="url(#amber)"/>
+  <path fill="#15235E" fill-rule="evenodd" d="M128 216l40-96h30l40 96h-25l-9-24h-42l-9 24z M169 175h28l-14-37z"/>
+</svg>
